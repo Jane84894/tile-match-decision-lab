@@ -1,0 +1,225 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>叠牌决策台 · 高维透视引擎</title>
+  <link rel="stylesheet" href="/style.css">
+  <script defer src="/app.js"></script>
+</head>
+<body>
+  <div class="ambient-glow" aria-hidden="true"></div>
+  <header class="header">
+    <div class="identity">
+      <div class="mark" aria-hidden="true"><i></i><i></i><i></i></div>
+      <div>
+        <div class="platform-row">
+          <p class="platform">微信小游戏 · 羊了个羊：星球</p>
+          <span id="driver-badge" class="badge" data-mode="offline">离线复盘</span>
+          <span id="atlas-pill" class="badge" hidden>花色图鉴</span>
+        </div>
+        <h1>叠牌决策台</h1>
+      </div>
+    </div>
+    <div class="controls">
+      <button id="upload" type="button" class="btn-ghost">导入截图</button>
+      <input id="file" type="file" accept="image/jpeg,image/png" hidden>
+      <button id="preview" type="button" class="btn-ghost">读取微信</button>
+      <button id="start" type="button" class="primary">开始自动出牌</button>
+      <button id="pause" type="button" class="pause" hidden>暂停</button>
+    </div>
+  </header>
+
+  <main>
+    <section class="statusbar" aria-label="运行状态">
+      <div class="status-main">
+        <div class="status-message" role="status">
+          <span class="lamp"></span>
+          <span id="phase-pill" class="phase-pill" hidden></span>
+          <strong id="status">正在连接控制台</strong>
+          <span id="stop-reason" class="stop-reason" hidden></span>
+        </div>
+        <div class="status-values">
+          <span id="mode" class="metric-chip">等待数据</span>
+          <span class="metric-chip">已核对 <strong id="verified">0</strong> 步</span>
+          <span id="recoveries-wrap" class="metric-chip">重算 <strong id="recoveries">0</strong> 次</span>
+        </div>
+      </div>
+      <div class="driver-strip" id="driver-strip">
+        <div class="driver-indicators">
+          <span id="perm-screen" class="pill" hidden>屏幕录制</span>
+          <span id="perm-ax" class="pill" hidden>辅助功能</span>
+          <span id="wechat-window" class="pill" hidden>微信窗口</span>
+          <span id="driver-hint" class="driver-hint">正在检测控制模式</span>
+        </div>
+        <div class="driver-actions">
+          <label class="toggle-chip" title="确定性好棋 1~2s，常规步 4~8s，高危分水岭步 12~25s 重度深算">
+            <input id="toggle-deep" type="checkbox" checked>
+            <span>自适应深算</span>
+          </label>
+          <label class="toggle-chip" title="关闭时默认纯无道具搏命到底；开启后在常规胜率极低且卡槽有余量时暂停提示用洗牌/移出">
+            <input id="toggle-prop-alert" type="checkbox">
+            <span>绝境道具预警</span>
+          </label>
+          <button id="check-driver" type="button" class="mini-btn">检测微信窗口</button>
+        </div>
+      </div>
+    </section>
+
+    <div class="columns">
+      <section class="panel board-panel" aria-labelledby="board-title">
+        <div class="panel-head board-head">
+          <div>
+            <h2 id="board-title">牌面透视观察</h2>
+            <p>悬停或点击牌面可透视暗牌依赖与连消路径。</p>
+          </div>
+          <div class="board-badges">
+            <span class="mini" id="visible">可点 0 张</span>
+            <span class="mini dark-count" id="dark-hints" hidden>暗牌 0 张</span>
+            <span class="mini blind-count" id="blind-piles" hidden>盲堆 0 处</span>
+          </div>
+        </div>
+        <div class="canvas-toolbar" id="layer-filters" role="group" aria-label="透视图层筛选">
+          <button type="button" data-layer="all" aria-pressed="true">全部透视</button>
+          <button type="button" data-layer="focus" aria-pressed="false">聚焦选中</button>
+          <button type="button" data-layer="xray" aria-pressed="false">暗牌深度</button>
+          <button type="button" data-layer="chain" aria-pressed="false">仅连消链</button>
+          <span class="canvas-legend" aria-hidden="true">
+            <i class="dot gold"></i>推荐
+            <i class="dot jade"></i>暗1
+            <i class="dot violet"></i>暗2+
+          </span>
+        </div>
+        <div class="board-frame">
+          <canvas id="board" width="569" height="755" role="img" aria-label="当前游戏牌面，候选走法以数字标注" hidden></canvas>
+          <div class="empty-board" id="empty-board">
+            <div class="outline" aria-hidden="true"></div>
+            <span>点击「读取微信」或导入关卡截图开始透视</span>
+          </div>
+        </div>
+        <div class="tray-card">
+          <div class="tray-line">
+            <div class="tray-title">
+              <span>卡槽水位</span>
+              <span id="tray-headroom" class="tray-headroom">余量 7 格</span>
+            </div>
+            <div id="tray" class="slots" aria-hidden="true"></div>
+            <strong id="slots-total">0 / 7</strong>
+          </div>
+        </div>
+      </section>
+
+      <div class="analysis-column">
+        <section class="panel verdict-panel" id="verdict-card" aria-label="当前最优决策摘要">
+          <div class="verdict-top">
+            <div class="verdict-headline">
+              <span id="verdict-badge" class="verdict-badge">等待分析</span>
+              <strong id="verdict-title">尚无待执行走法</strong>
+            </div>
+            <span id="verdict-tier" class="mini" hidden>深算就绪</span>
+          </div>
+          <p id="verdict-copy" class="verdict-copy">读取微信盘面或导入截图后，这里会直观展示推荐落子、CVaR 保底率与解锁路径理由。</p>
+          <div class="verdict-kpis">
+            <div class="kpi-box">
+              <span class="kpi-label">期望 / 综合分</span>
+              <strong id="kpi-score" class="kpi-value">--</strong>
+              <div class="kpi-bar"><span id="kpi-score-fill" class="kpi-fill jade"></span></div>
+            </div>
+            <div class="kpi-box">
+              <span class="kpi-label">CVaR 最差25%保底</span>
+              <strong id="kpi-cvar" class="kpi-value">--</strong>
+              <div class="kpi-bar"><span id="kpi-cvar-fill" class="kpi-fill gold"></span></div>
+            </div>
+            <div class="kpi-box">
+              <span class="kpi-label">深算推演规模</span>
+              <strong id="kpi-depth" class="kpi-value">--</strong>
+              <span id="kpi-meta" class="kpi-sub">等待推演</span>
+            </div>
+          </div>
+        </section>
+
+        <section class="panel ranking" aria-labelledby="ranking-title">
+          <div class="panel-head">
+            <div>
+              <h2 id="ranking-title">候选走法对照</h2>
+              <p id="metric">短期存活率 · 重新观察后更新</p>
+              <p id="adaptive-summary" class="adaptive-summary" hidden></p>
+            </div>
+            <div id="choices" class="segments" role="group" aria-label="模拟显示方式">
+              <button type="button" data-view="score" aria-pressed="true">保守值</button>
+              <button type="button" data-view="0" aria-pressed="false">较少翻牌</button>
+              <button type="button" data-view="1" aria-pressed="false">较多翻牌</button>
+              <button type="button" data-view="long" aria-pressed="false" disabled>长程评分</button>
+            </div>
+          </div>
+          <div class="axis" aria-hidden="true"><span>0%</span><span>25%</span><span>50%</span><span>75%</span><span>100%</span></div>
+          <div id="ranking" class="ranking-list"><p class="empty">等待候选评分</p></div>
+          <div id="detail" class="detail" hidden>
+            <div class="detail-head"><strong id="choice">候选</strong><span id="after-slots"></span></div>
+            <div id="subscores" class="subscores"></div>
+            <p id="reason"></p>
+          </div>
+        </section>
+
+        <section class="panel sequence" aria-labelledby="sequence-title">
+          <div class="panel-head">
+            <div><h2 id="sequence-title">最近点击轨迹</h2><p id="clear-summary" class="clear-pill">等待第一次三消</p></div>
+          </div>
+          <ol id="history" class="history"><li class="empty">暂无点击记录</li></ol>
+        </section>
+      </div>
+    </div>
+
+    <div class="bottom-deck">
+      <section class="panel records-panel" aria-labelledby="records-title">
+        <div class="panel-head">
+          <div>
+            <h2 id="records-title">实战黑匣子录像</h2>
+            <p>滚动保留最近 20 局原图与记忆，支持断点续玩与慢速重算复盘。</p>
+          </div>
+          <button id="refresh-records" type="button" class="mini-btn">刷新录像</button>
+        </div>
+        <div id="records-list" class="records-list"><p class="empty">暂无已保存的实战录像</p></div>
+        <div id="record-steps" class="record-steps" hidden></div>
+      </section>
+
+      <section class="panel ml-panel" aria-labelledby="ml-title">
+        <div class="ml-head">
+          <div>
+            <div class="ml-title-row">
+              <h2 id="ml-title">自博弈强化训练与关卡评测</h2>
+              <span id="ml-model-badge" class="badge">检查模型中</span>
+            </div>
+            <p id="ml-summary" class="ml-summary">正在读取模型权重与关卡基准…</p>
+          </div>
+          <div class="ml-controls">
+            <label class="ml-field">轮数 <input id="ml-iterations" type="number" min="1" max="10" value="4"></label>
+            <label class="ml-field">每轮局数 <input id="ml-episodes" type="number" min="4" max="500" value="48"></label>
+            <button id="ml-arena" type="button" class="mini-btn">运行关卡评测</button>
+            <button id="ml-train" type="button" class="primary mini-btn">开始自博弈训练</button>
+            <button id="ml-stop" type="button" class="pause mini-btn" hidden>停止训练</button>
+          </div>
+        </div>
+        <div class="ml-grid">
+          <div class="ml-card">
+            <div class="ml-card-head">
+              <strong>自博弈迭代曲线</strong>
+              <span id="ml-train-status" class="mini">空闲</span>
+            </div>
+            <div class="ml-progress-track" aria-hidden="true"><span id="ml-progress-fill" class="ml-progress-fill"></span></div>
+            <p id="ml-train-detail" class="ml-detail">可点击「开始自博弈训练」在 5 类通用 3D 关卡中自博弈并自动晋级最优权重。</p>
+            <div id="ml-history" class="ml-history"><p class="empty">尚无本次训练迭代记录</p></div>
+          </div>
+          <div class="ml-card">
+            <div class="ml-card-head">
+              <strong>5 类关卡通关率对比</strong>
+              <span id="ml-arena-summary" class="mini">等待评测</span>
+            </div>
+            <div id="ml-arena-list" class="ml-arena-list"><p class="empty">加载模型关卡基准中…</p></div>
+          </div>
+        </div>
+      </section>
+    </div>
+  </main>
+</body>
+</html>
