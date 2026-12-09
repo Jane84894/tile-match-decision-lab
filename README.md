@@ -134,3 +134,145 @@ TILE_PYTHON=.venv/bin/python node --test test-autoplay.mjs test-flight-recorder.
 ```
 
 实拍相关测试会查找仓库父目录中的样本，有额外测试样本时可通过 `TILE_EXTRA_FIXTURE_DIR` 指定。实拍截图、运行录像和图鉴缓存保存在本机。
+
+---
+
+# English
+
+## Tile Match Decision Lab
+
+A local web app for inspecting the board in *Sheep a Sheep: Planet*, comparing moves, training a self-play reinforcement-learning model, and controlling automatic play. On macOS, it supports standalone native control of the WeChat mini-game window, including waiting for and automatically restoring the foreground window. It supports standard `983×1054` screenshots, Retina `2x`, other resolutions and scaled or cropped windows, both green and blue themes, Codex `sky` sessions, and offline screenshot review.
+
+## Latest verified runs (December 9, 2026)
+
+In the latest local deep-search recordings, the longest game started with an empty tray and made its first match on move 3; 177 clicks and 57 cleared sets were checked. The most recently completed game also made its first match on move 3; 168 clicks and 54 cleared sets were checked. Both games resumed after being paused and stopped with the tray at 6/7 when the visible tiles could no longer make a triple. Neither recording contains a board-clear. See [Algorithm Audit and Replay](docs/algorithm-audit.md) for earlier simulation comparisons and algorithm trade-offs.
+
+## Getting started (recommended: standalone Mac mode)
+
+Requires Node.js 20 or later and Python 3. Native macOS window control and the pure-NumPy reinforcement-learning model do not require compiling extra extensions or installing PyTorch. From the extracted directory, run:
+
+```sh
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+node dashboard.mjs .venv/bin/python 8830
+```
+
+Open [127.0.0.1:8830](http://127.0.0.1:8830/) in a browser. When `dashboard.mjs` is launched directly on macOS, **standalone Mac control** (`macos-native`) is enabled automatically. You can connect to the local WeChat mini-game window without starting a Codex session, or use **Import screenshot** at any time for local review (the screenshot is read only by the local dashboard). An optional third argument, `replayPath`, preloads a local screenshot at startup.
+
+### macOS permissions
+
+The first time standalone control is used on macOS, grant the terminal or app running the dashboard access in **System Settings → Privacy & Security**:
+
+- **Screen Recording**: Reads the WeChat mini-game window title and captures only the target window with `screencapture -x -o -l <windowId>`.
+- **Accessibility**: Brings the target mini-game window to the front using `NSRunningApplication` / `AXUIElement` and sends native left-clicks through CoreGraphics `CGEvent`.
+
+### Dashboard controls, automatic window switching, and safe pause
+
+- **Detect WeChat window**: Refreshes the local Screen Recording and Accessibility permission status and checks whether the WeChat mini-game window is open and in the foreground. If a permission is missing or the window cannot be found, the dashboard displays troubleshooting instructions in Chinese.
+- **Read WeChat (read-only preview)**: Captures and analyzes only the current WeChat mini-game board. WeChat does **not** need to be in the foreground; click the control in the browser to read the board.
+- **Start automatic play (wait for foreground + switch back automatically)**: When **Start automatic play** is clicked in the browser, the dashboard enters a `phase: waiting` state even if WeChat is in the background. If the user does not switch back within **1.5 seconds**, it activates WeChat and brings the *Sheep a Sheep: Planet* window to the front. After confirming that it is stably in the foreground, the dashboard reads the board, converts Retina/logical-screen coordinates, and plays automatically. The default per-run limit is `maxMoves = 400`; click **Pause** at any time while waiting to cancel.
+- **Automatic pause and boundary protection when switching windows during a run**: Once automatic play has started, switching to another app, switching to the main WeChat chat window, changing the target window's size or ID, or moving the target coordinates out of bounds immediately rejects the click and pauses play. The status bar shows the reason for stopping, checked moves, and recalculation count in Chinese.
+- **Pause**: Interrupts either the waiting state or automatic play at any time. The board can then be read again or play can be resumed from the current WeChat board.
+
+## Self-play reinforcement learning and evaluation on five general-purpose 3D level types
+
+The project includes a permutation-invariant policy-value network (v3) implemented in pure NumPy (`GLOBAL_DIM=28`, `CAND_DIM=39`, `HIDDEN_DIM=80`) and a self-play training pipeline for general-purpose 3D levels (`game_env.py`, `ml_model.py`, `train_rl.py`, `model_weights.npz`). It combines `SheepSolver` dead-end pruning and exact endgame backtracking with `DI-sheep` tray-queue features. It can train through self-play and compare performance on five types of challenging randomized 3D level prototypes without using real screenshots:
+
+- **Five general-purpose 3D level prototypes** (supports `easy` / `medium`: `57–90` tiles and `10–15` kinds; `hard`: `90–144` tiles and `13–18` kinds. Levels include 6–10 columns, vertical stacks up to 12 layers deep, and approximately 35% exposed top strips):
+  1. `pyramid_blind` (pyramid + blind piles): a multilayer stacked tower plus side/bottom blind piles.
+  2. `pillars_bridge` (bridged tall pillars): interleaved tall stacks and bridging tiles.
+  3. `crisscross_dense` (dense crisscross stacks): an interleaved dense grid with multiple layers of occlusion.
+  4. `asymmetric_chaos` (asymmetric irregular stacks): an arbitrary asymmetric 3D directed acyclic graph plus side blind piles.
+  5. `wechat_real_mirror` (WeChat real-board mirror): a simulated WeChat *Sheep a Sheep: Planet* structure with a high central stack, blind piles on both sides, and a surface buffer.
+- **Pure-NumPy v3 policy-value network (`ml_model.py` + `model_weights.npz`)**: Uses structural depth, deep hidden layers `L1..L12` and `unknown_blockers`, danger signals `zero_next_legal`, the number of blind piles, tray features for distinct kinds/pairs/singletons (`DI-sheep`), height imbalance (`level-top`), and modulo-3 conservation clues. Training includes 25% hard shuffled boards labeled `solvable=False` and tight-tray negative examples, improving the model's value calibration `ml_win_prob` for both hopeless and solvable boards.
+- **Web training and evaluation panel**: At the bottom of the dashboard, the **Self-play training and level evaluation** panel displays the currently loaded model generation and compares win rates across the five level types. Set the number of iterations and games per iteration, then click **Start self-play training**, **Run level evaluation**, or **Stop training**.
+- **Command-line self-play training, comparative evaluation, and hard stress tests**:
+
+```sh
+# Compare greedy, heuristic, and self-play RL-model policies on the five general-purpose 3D levels
+.venv/bin/python train_rl.py --arena --episodes 80
+
+# Run paired stress evaluations on hard solvable and hard randomly shuffled boards
+.venv/bin/python train_rl.py --stress --episodes 40 --json
+
+# Incremental self-play training (warm-starts from model_weights.npz by default;
+# promotes and overwrites it only when the new weights are better)
+.venv/bin/python train_rl.py --iterations 4 --episodes 48 --json
+```
+
+Use `--fresh` to train from scratch or `--out custom_weights.npz` to write to a different path.
+
+## Expanded top-of-board view, deep hidden columns L1–L12, blind-pile counts, and hybrid solver
+
+1. **Adaptive multi-resolution handling, top-bar crop protection, and nested-component deduplication**: Standard `983×1054` screenshots use a zero-overhead fast path. For Retina `2x`, scales such as `0.75x` / `0.8x` / `1.25x`, and windows with hidden sidebars or varying title-bar height, the app locates and normalizes the canvas automatically. `BOARD = (465, 168, 930, 728)` preserves the full upper row of exposed bright tiles (for example, tiles around `y ≈ 210`) to avoid missing tiles cropped at the top. During connected-component extraction for the board and tray, nested-rectangle deduplication of enclosed bright cores (such as closed white regions inside yarn-ball/cotton-ball tiles) uses descending area order (`_box_enclosed`) to prevent duplicate tile counts and false tray-animation detections.
+2. **Full-column `L1..L12` hidden-tile traversal and symmetric ink matching**:
+   - Each analysis scans vertically up a stack through layer 12 (`layer: 1..12`). It can recognize a known tile exposed at a deeper layer even when an unidentified hidden tile between it and the top has not yet been added to the inventory, and records the count of such intermediate tiles as `unknown_blockers`. The web canvas dynamically renders color-coded `L1`–`L12` labels and an `L4+` summary.
+   - **Symmetric ink consistency (`patch_ink`)**: `measure_patch()` checks coverage in both directions—whether prototype ink covers the observed patch and whether observed patch ink covers the prototype—so a broad bright corner is not mistaken for a narrow pattern.
+3. **High-precision blind-pile stripe counting (`blind_piles`)**: Scans outward from the pile for dark tile-edge stripes over a maximum continuous distance of `160px`; validates vertical variance and a stable `5..13px` pitch; and stops immediately at a full light/dark tile-face gap of `>15px` to avoid mistaking a dark central stack for a long blind pile. The canvas displays a **Blind pile ×N** badge.
+4. **Hybrid solver (`SheepSolver` pruning + 3D DAG + endgame backtracking + belief search)**:
+   - **Dead-tray invariant (`distinct_kinds < 6`) and zero-legal-next-move cutoff (`_has_next_legal_continuation`)**: Immediately blocks a suicidal move and clamps the estimated win probability to `0.0` / `<= 0.04` when the tray reaches six distinct singletons, or when `after_slots == 6` with neither a top tile in a pile nor a directly matchable exposed L1 child with `unknown_blockers == 0`. It also prevents discarding a kind already in the tray partway through a run and avoids blindly consuming shallow reserve tiles when tray occupancy is low (Reserve-Buffer).
+   - **Multi-step 3D DAG chain planning (`plan_chains`)**: Beam search with a maximum depth of 12 and width 72 discovers multiple chained-match paths that unlock tiles, relying strictly on known dependencies with `unknown_blockers == 0`. Numbered dots (`1, 2, 3...`) mark the paths on the canvas.
+   - **Exact endgame backtracking (`endgame_exact` / “Board solvability”)**: When the recognized board has no blind piles or known unknown blockers, and the identified tile count satisfies modulo-3 conservation for the actual tray capacity (`<= 27` tiles), a hash-memoized DFS finds a board-clear path for that recognized board. Other mid-game boards are handled by `ml_model` v3 and modulo-3-constrained belief search (`ml_policy` / `belief_mcts` / `strategic_dig`), which expands `unknown_blockers` as random intermediate blocker nodes during simulation.
+5. **Cross-frame session memory (`--memory`)**: For each game, `autoplay.mjs` creates a session-level `memory.json` and passes it to `vision.py` with `--memory <file>` (the file is cleaned up automatically at the end). Across moves it retains observed tile prototypes and cleared-tile counts to help infer modulo-3 parity. Without this argument, operation remains stateless.
+6. **Meaning of scores**: Candidate-board percentages and **Model score** represent short-term simulated survival rate and the model's relative score, respectively. The real win probability for a full game requires separate calibration. **Conservative value** is the lower result from assumptions with fewer versus more tile reveals. Fully covered bottom-layer tiles whose edges are not visible are still simulated using probability distributions, so real full-game performance must continue to be validated against actual WeChat games.
+
+## Adaptive deep search, persistent cross-game atlas, CVaR bad-luck protection, and black-box recordings
+
+- **Cross-game atlas (`atlas.py`)**: Persists `48×48` color templates and Sobel-gradient contour features separately for green and blue themes. The GitHub repository starts with an empty atlas; on the first run, templates are built from tiles visible in that game. The atlas can learn incrementally during play and save locally to `icon_atlas.npz`. Set `TILE_ATLAS_PATH` to use an existing local atlas.
+- **Graded hidden-tile confidence and online occlusion self-calibration (`vision.py` + `tracking.py`)**: Pixel-boundary intrusion tests distinguish **certain hidden tiles** (`ironclad`) from **clue-level narrow-edge tiles** (`probabilistic`). Only `ironclad` tiles are eligible for deterministic match chains and exact endgame backtracking (expanded to `<= 45` tiles / `max_states=15000`); narrow-edge tiles contribute Top-3 probability distributions to belief-world sampling. After each verified click, expected and actual reveals are compared. A missed occlusion detection is immediately written to `occlusion_overrides` to correct the occlusion map.
+- **Adaptive unbounded deep-thinking schedule and CVaR information-set search (`long_search.py`)**:
+  - **Three thinking budgets**: A proven good move (an exact endgame solution, an immediate match, or an `ironclad` unlock chain) takes 1–2 seconds. A normal move takes 4–8 seconds (128 worlds, depth 32). When the tray has `>= 3` tiles or the move is pivotal, the budget automatically expands to 12–25 seconds (176–224 worlds, depth 42–48, plus successive halving to focus on the top candidates). The Node-side timeout is extended in sync to 60 seconds.
+  - **Aggregated information-set states + CVaR-25% floor + reserve protection**: MCTS nodes are aggregated by a summary of publicly observable state to prevent unknown reveals from splitting the tree into isolated branches. The shortsighted “stop after one first match” cutoff is removed. Decisions combine expected survival with the mean of the worst 25% of unlucky branches (`CVaR25`). When tray capacity allows, shallow exposed emergency-buffer tiles are preserved while the tallest stacks and longest blind piles are prioritized for reduction.
+- **Default: use no power-ups and play to the end; optional “power-up warning in desperate situations”**: By default, the program never gives up partway through while a non-suicidal route remains at 4/7 or 5/7. The dashboard provides **Adaptive deep search** and **Power-up warning in desperate situations** switches. With the warning enabled, if deep search confirms a normal survival rate below 8% and the tray has rescue capacity left, the program pauses automatically and prompts the user to use a shuffle/remove power-up before seamlessly resuming.
+- **20-game rolling flight recorder and real-loss feedback (`flight_recorder.mjs` + `replay_arena.py`)**: Automatically saves the original image, analysis snapshot, and active `memory.json` for each step of the most recent 20 games. Supports pause/resume from a checkpoint and one-click replay or deep-search reruns from the dashboard. `train_rl.py` can extract real high-risk losses for Hard-Mining value calibration.
+
+## Cross-frame tracking and adaptive long-horizon search
+
+- GUI automatic play associates tile positions across frames. Every bright tile receives a game-local tracking ID, and a tile revealed at the same position after a click receives a new ID. Partially revealed tiles retain candidate patterns across frames. After the tray is verified and a tile is revealed, the tracker checks earlier hidden-tile clues against the new frame before computing the next move.
+- When tray occupancy is high or the normal decision process stalls, observation-branch search expands from shallower simulations to a maximum of 36 simulated clicks. Sampled boards share their continuation when revealed tiles agree. Simulated fully occluded tiles still depend on sample assumptions. The GUI’s **Long-horizon score** displays the simulation score, dead-tray ratio, actual search depth, and sample count.
+- A candidate that could fill the sixth tray slot must have a visible follow-up match or sufficient support in the assumed boards. Without support from long-horizon search, a zero-score candidate from the old policy is no longer played automatically.
+- In a game on December 8, 2026, starting with an empty tray, the program independently selected and verified 9 clicks, automatically recovered 4 times, and searched to a maximum depth of 36 moves. The game stopped with 6 tray slots occupied and was not won. A fallback that caused the ninth move was subsequently fixed and its regression test verified. The full game was not restarted after the fix.
+
+## Opening matches and updating from actual reveals
+
+- When starting with an empty tray, the program first evaluates each candidate by the number of moves to the first match, sample completion rate, and available tray space. A certain route formed by visible tiles is preferred. After the first triple is confirmed, the program switches back to full-board search.
+- Before clicking, the program records the tiles each sample predicts will be revealed. After the tray is verified, the tracker handles newly bright tiles and pattern conflicts at their original positions separately. Deviations in ordinary reveals reduce the sample weights. If a tile revealed next to a blind pile conflicts with every sample, that blind pile is resampled while the conditional distributions for other blind piles are retained.
+- Blind piles are initialized from the stripe count detected in the screenshot. If tile-pattern remainders cannot be placed into the currently inferred geometry, the dashboard displays **Unlocated tiles**; these samples provide provisional forward-looking scores only. If full-board simulation produces no executable candidate, the program recomputes the next triple by observation branches and still checks whether the sixth tray slot leaves an actionable move.
+- Game records show the number of moves to the first match, sets cleared, and the number of retained reveal assumptions before and after each reveal. Sample proportions are used to compare candidates; actual first matches and wins are determined from the WeChat board and tray verification.
+
+On December 8, 2026, the previous version played automatically from an empty tray for 8 clicks in WeChat, made its first match on the fourth click, cleared 1 set in total, and stopped with the tray at 5/7. The program recalculated proactively 5 times and did not accept any human moves. The game was not won. This version was validated using saved screenshots from a real game and local regression tests.
+
+## Codex `sky` compatibility mode
+
+The app remains fully compatible with an external `sky` object supplied through Codex Computer Use. In this mode, the dashboard's control-mode badge shows **Codex connected**, and it uses the existing queue and `runLiveWorker()` handoff mechanism. If port 8830 is occupied, use 8831 instead:
+
+```js
+const { sky } = await import('@oai/sky');
+const { startDashboard } = await import('file:///解压目录/dashboard.mjs');
+const dashboard = await startDashboard(sky, {
+  python: '/解压目录/.venv/bin/python',
+  port: 8830,
+});
+nodeRepl.write(dashboard.url);
+```
+
+After clicking **Read WeChat** or **Start automatic play**, run this in the same Codex script session:
+
+```js
+nodeRepl.write(await dashboard.runLiveWorker());
+```
+
+On non-macOS systems, or when `{ nativeControl: false }` is passed without a `sky` object, the dashboard enters **Offline review** mode. Importing and analyzing local screenshots and running self-play evaluation remain available.
+
+## Tests
+
+From the extracted directory, run all automated test commands:
+
+```sh
+.venv/bin/python -m unittest -v
+node --test test-macos-control.mjs
+TILE_PYTHON=.venv/bin/python node --test test-autoplay.mjs test-flight-recorder.mjs
+.venv/bin/python replay_arena.py
+```
+
+Tests involving real screenshots look for samples in the repository's parent directory. Set `TILE_EXTRA_FIXTURE_DIR` to provide additional test samples. Real screenshots, run recordings, and atlas caches are stored locally.
